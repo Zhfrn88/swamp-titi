@@ -1,6 +1,10 @@
 # Swamp Titi
 
-Compare what shipped in two Android builds. Swamp Titi reads an APK or split-APK directory into a JSON inventory and compares inventories across releases. It runs locally using Python 3.11+ and the standard library.
+Swamp Titi is a security research project for finding API endpoints with exploitable vulnerabilities. Android app artifacts are one source of evidence about the APIs an app uses.
+
+This public release contains the offline Android analysis component. It extracts URL and API path strings from an APK or split-APK directory and shows which strings appeared or disappeared between builds. A string in a build is a lead for review. Whether the endpoint is reachable or vulnerable requires separate verification.
+
+The CLI runs locally with Python 3.11+ and the standard library.
 
 ## Compare two builds
 
