@@ -1,0 +1,18 @@
+{
+  "package": "org.example.camera",
+  "old_version": "1.1 (1)",
+  "new_version": "1.2 (2)",
+  "added_urls": [],
+  "removed_urls": [],
+  "added_api_paths": [],
+  "removed_api_paths": [],
+  "added_classes": [],
+  "added_permissions": [
+    "android.permission.CAMERA"
+  ],
+  "added_sdks": [],
+  "added_deeplinks": [],
+  "added_components": [],
+  "newly_exported_components": [],
+  "has_backend_delta": false
+}

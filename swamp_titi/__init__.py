@@ -1,0 +1,1 @@
+"""Offline Android release inventory."""
