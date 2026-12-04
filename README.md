@@ -2,7 +2,7 @@
 
 **Swamp Titi is a fully agentic AI research framework for investigating business-logic and authorization flaws across multi-step application workflows.** It tracks each hypothesis from an observation to a reviewed finding. The question behind each verdict is concrete: which actor was allowed to change which record, and what state did the service actually commit?
 
-This repository publishes the framework's offline Android analysis component. It produces build inventories and release diffs that researchers can inspect directly. The multi-agent runtime is part of the broader development project.
+This repository publishes offline Android analysis and evidence utilities. Researchers can compare builds, redact credentials from JSON, and check the integrity of saved artifacts. The multi-agent runtime is part of the broader development project.
 
 [Agent roles](#agent-roles) · [Workflow](#workflow) · [Run the CLI](#run-the-cli) · [Recorded results](#recorded-results) · [Implementation notes](#implementation-notes)
 
@@ -18,7 +18,7 @@ The review record matters when interpreting a finding. The default skeptic runs 
 
 One regression test in the broader research project captures why this distinction matters. A service acknowledges a write, but a subsequent read still returns the original title. The verifier keeps the result as a hypothesis. In the paired case, the same acknowledgement is followed by a read showing the expected change, and the assertion passes. The response to the write is identical in both cases. The difference is what the service actually stored.
 
-That test lives in the development project. The code distributed here covers the upper row of the diagram. It can tell you that a build gained a permission or a previously indexed component became exported. Claims about ownership, authorization or persisted state require evidence from the running application.
+That test lives in the development project. The Android CLI covers the upper row of the diagram. It can tell you that a build gained a permission or a previously indexed component became exported. Claims about ownership, authorization or persisted state require evidence from the running application.
 
 ## Run the CLI
 
@@ -31,6 +31,17 @@ python -m swamp_titi diff out/old/index.json out/new/index.json
 ```
 
 Use a fresh output directory for each index. For a split install, pass the directory containing the APKs. The indexer processes `base.apk` first when present. Add `--jadx` to an index command to request decompilation with a local jadx installation. The diff command writes JSON to standard output.
+
+## Review saved evidence
+
+Read a local JSON record and print a copy with recognized credential fields masked. The example uses a synthetic header. Review free text and application-specific fields before sharing output.
+
+```sh
+python -m swamp_titi.evidence redact examples/evidence/input.json
+python -m swamp_titi.evidence check examples/evidence/manifest.json
+```
+
+The second command checks each listed artifact against the byte count and SHA-256 in a BB V13 evidence manifest. Keep the manifest alongside its files. A nonzero exit indicates an unreadable, malformed or mismatched record. A successful check establishes agreement with the supplied manifest. Provenance depends on obtaining that manifest from a trusted source.
 
 ## Recorded results
 

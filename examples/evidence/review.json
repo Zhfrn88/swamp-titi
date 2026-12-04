@@ -1,0 +1,7 @@
+{
+  "event": "fixture-review",
+  "headers": {
+    "X-Auth-Token": "[REDACTED]"
+  },
+  "status": 200
+}
