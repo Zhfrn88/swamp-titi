@@ -1,8 +1,16 @@
 # Swamp Titi
 
-Swamp Titi studies business-logic and authorization flaws that emerge across several steps of an application workflow. Its public Android CLI answers an earlier question in that investigation: **what changed in the client between two releases?**
+**Swamp Titi is a fully agentic AI research framework for investigating business-logic and authorization flaws across multi-step application workflows.** It tracks each hypothesis from an observation to a reviewed finding. The question behind each verdict is concrete: which actor was allowed to change which record, and what state did the service actually commit?
 
-[Workflow](#workflow) · [Run the CLI](#run-the-cli) · [Recorded results](#recorded-results) · [Implementation notes](#implementation-notes)
+This repository publishes the framework's offline Android analysis component. It produces build inventories and release diffs that researchers can inspect directly. The multi-agent runtime is part of the broader development project.
+
+[Agent roles](#agent-roles) · [Workflow](#workflow) · [Run the CLI](#run-the-cli) · [Recorded results](#recorded-results) · [Implementation notes](#implementation-notes)
+
+## Agent roles
+
+The framework defines five roles. The **orchestrator** maintains the hypothesis queue and saves checkpoints so a review can resume with its history intact. The **analyst** interprets changes in client artifacts. The **collector** correlates those observations with traffic recorded within the engagement scope. The **verifier** checks the claim against observed application state. The **skeptic** reviews whether the evidence supports the verdict.
+
+The review record matters when interpreting a finding. The default skeptic runs a deterministic local audit. A live model review is optional. Reports retain draft status while evidence checks are outstanding, and submission is manual.
 
 ## Workflow
 
