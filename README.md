@@ -1,8 +1,10 @@
 # Swamp Titi
 
-Swamp Titi is a security research project for finding API endpoints with exploitable vulnerabilities. Android app artifacts are one source of evidence about the APIs an app uses.
+Swamp Titi investigates business-logic and authorization flaws in multi-step application workflows. Each API response can look correct in isolation while the workflow as a whole violates a security rule. For example, if an approval applies to a particular version of a record, does the final action still refer to the version that was approved? Answering that question requires evidence about the actor, the approved state and the state the system ultimately committed.
 
-This public release contains the offline Android analysis component. It extracts URL and API path strings from an APK or split-APK directory and shows which strings appeared or disappeared between builds. A string in a build is a lead for review. Whether the endpoint is reachable or vulnerable requires separate verification.
+## What this repository contains
+
+The public CLI covers one part of that research: identifying changes in the Android client that warrant closer review. It inventories an APK or split-APK directory and compares builds, including their declared components, permissions, URL strings and API paths. A newly observed path can point a reviewer toward a changed workflow. Establishing a logic flaw requires separate evidence of how the service behaves across that workflow.
 
 The CLI runs locally with Python 3.11+ and the standard library.
 
