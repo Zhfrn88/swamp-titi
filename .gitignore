@@ -1,3 +1,23 @@
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
 /demo-output/
+
+# Engagement artifacts, runtime configs, captures, and secrets MUST never be committed
+engagements/
+.bbv13/
+.omp/config.yml
+*.env
+*.har
+*.apk
+*.apks
+*.xapk
+*.jks
+*.keystore
+*.pem
+*.crt
+*.key

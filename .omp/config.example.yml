@@ -1,0 +1,18 @@
+{
+  "modelRoleStorage": "project",
+  "modelRoles": {
+    "default": "<provider/model-orchestrator>",
+    "plan": "<provider/model-orchestrator>",
+    "slow": "<provider/model-skeptic>",
+    "smol": "<provider/model-collector>",
+    "orchestrator": "<provider/model-orchestrator>",
+    "analyst": "<provider/model-analyst>",
+    "collector": "<provider/model-collector>",
+    "verifier": "<provider/model-verifier>",
+    "skeptic": "<provider/model-skeptic-independent>"
+  },
+  "enabledModels": [
+    "<provider/model-orchestrator>",
+    "<provider/model-skeptic-independent>"
+  ]
+}
