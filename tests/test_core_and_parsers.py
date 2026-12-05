@@ -79,13 +79,24 @@ class TestConfigAndLauncher(unittest.TestCase):
             self.assertEqual(loaded.default_project, "demo-app")
             self.assertEqual(loaded.roles, cfg.roles)
 
-            cmd, env, overlay = launcher.build_omp_command(
-                workspace=root,
-                cfg=loaded,
-                project="demo-app",
-                resume=False,
-                max_time="45m",
-            )
+            fake_omp = root / "fake-omp"
+            fake_omp.write_text("#!/bin/sh\n", encoding="utf-8")
+            old_omp_bin = os.environ.get("OMP_BIN")
+            os.environ["OMP_BIN"] = str(fake_omp)
+            try:
+                cmd, env, overlay = launcher.build_omp_command(
+                    workspace=root,
+                    cfg=loaded,
+                    project="demo-app",
+                    resume=False,
+                    max_time="45m",
+                )
+            finally:
+                if old_omp_bin is None:
+                    os.environ.pop("OMP_BIN", None)
+                else:
+                    os.environ["OMP_BIN"] = old_omp_bin
+            self.assertEqual(cmd[0], str(fake_omp))
             self.assertTrue(overlay.is_file())
             overlay_data = json.loads(overlay.read_text(encoding="utf-8"))
             self.assertEqual(overlay_data["modelRoles"]["skeptic"], loaded.roles["skeptic"])
