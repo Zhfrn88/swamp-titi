@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swamp-titi"
+version = "13.2.0"
+description = "Swamp Titi (BB V13 Android) — OMP-native multi-agent framework for authorized Android API, authorization, and multi-step business-logic verification"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Zhfrn88" },
+]
+keywords = [
+    "android",
+    "apk",
+    "security",
+    "appsec",
+    "authorization",
+    "business-logic",
+    "multi-agent",
+    "static-analysis",
+    "verification",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Zhfrn88/swamp-titi"
+Repository = "https://github.com/Zhfrn88/swamp-titi"
+Issues = "https://github.com/Zhfrn88/swamp-titi/issues"
+
+[project.scripts]
+bb = "bbv13.cli:main"
+swamp-titi = "swamp_titi.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["bbv13*", "swamp_titi*"]
