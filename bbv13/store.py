@@ -23,6 +23,7 @@ STATUS_HYPOTHESIS = "HYPOTHESIS"
 STATUS_INCONCLUSIVE = "INCONCLUSIVE"
 STATUS_PRUNED = "PRUNED"
 STATUS_DEPRIORITIZED = "LOW_VALUE_DEPRIORITIZED"
+STATUS_SUPPRESSED_LOW = "SUPPRESSED_LOW_IMPACT"
 STATUS_BLOCKED_SCOPE = "BLOCKED_SCOPE"
 
 TERMINAL_STATUSES = {
@@ -30,6 +31,7 @@ TERMINAL_STATUSES = {
     STATUS_NORMAL,
     STATUS_PRUNED,
     STATUS_DEPRIORITIZED,
+    STATUS_SUPPRESSED_LOW,
     STATUS_BLOCKED_SCOPE,
 }
 
@@ -112,6 +114,8 @@ class EngagementStore:
             "oracle_result": item.get("oracle_result"),
             "skeptic_review": item.get("skeptic_review"),
             "duplicate_risk": item.get("duplicate_risk"),
+            "impact_assessment": item.get("impact_assessment"),
+            "exploration_trace": item.get("exploration_trace"),
             "blockers": list(item.get("blockers") or []),
             "notes": list(item.get("notes") or []),
             "created_at": str(item.get("created_at") or _now_iso()),

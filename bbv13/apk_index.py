@@ -24,9 +24,17 @@ from .store import atomic_write_json
 
 URL_RE = re.compile(r"https?://[a-zA-Z0-9._-]+(?::\d{1,5})?(?:/[a-zA-Z0-9._~:/?#\[\]{}@!$&'()*+,;=%-]*)?")
 API_PATH_RE = re.compile(
-    r"(?:^|[\"'(\s])(/(?:api|v[0-9]+|graphql|oauth|auth|token|session|mobile|internal|admin|"
+    r"(?:^|[\"'(\s])(/(?:api|rest|rpc|backend|service|app|v[0-9]+|graphql|oauth|auth|token|session|mobile|internal|admin|"
     r"users?|customers?|orders?|accounts?|payments?|tenants?|webhooks?|loyalty|points|rewards?|"
-    r"vouchers?|promos?|checkout|cart|wallet|returns?|scanandgo|post-order[a-z0-9_-]*|[a-z0-9_-]*-bff)/[a-zA-Z0-9._/{}:-]+)"
+    r"vouchers?|promos?|checkout|cart|wallet|returns?|bookings?|tickets?|invoices?|kyc|"
+    r"subscriptions?|settings?|messages?|chat|uploads?|files?|scanandgo|post-order[a-z0-9_-]*|[a-z0-9_-]*-bff)/[a-zA-Z0-9._/{}:-]+)"
+)
+PARAM_PATH_RE = re.compile(
+    r"(?:^|[\"'(\s])(/[a-zA-Z0-9_-]{2,}/(?:\{[a-zA-Z0-9_]+\}|:[a-zA-Z0-9_]+)(?:/[a-zA-Z0-9._/{}:-]+)?)"
+)
+IGNORED_STATIC_PATH_RE = re.compile(
+    r"(?i)(?:\.(?:png|jpe?g|gif|svg|webp|ico|ttf|otf|woff2?|css|html|xml|so|dex|jar|apk|class)$|"
+    r"^/(?:META-INF|res|lib|assets|kotlin|kotlinx|androidx|android|java|javax)/)"
 )
 DEX_CLASS_RE = re.compile(rb"L([a-zA-Z0-9_]+(?:/[a-zA-Z0-9_$]+)+);")
 PRINTABLE_RE = re.compile(rb"[\x20-\x7e]{6,512}")
@@ -401,12 +409,13 @@ def _scan_apk_bytes(apk_path: Path, native_out_dir: Path | None = None) -> dict[
                             urls.add(u)
 
                 if "/" in s and len(s) <= 220:
-                    for pm in API_PATH_RE.finditer(s):
-                        p = pm.group(1).rstrip(".,;:'\")]<>")
-                        if p.endswith("}") and p.count("}") > p.count("{"):
-                            p = p.rstrip("}")
-                        if len(p) >= 4:
-                            api_paths.add(p)
+                    for pat in (API_PATH_RE, PARAM_PATH_RE):
+                        for pm in pat.finditer(s):
+                            p = pm.group(1).rstrip(".,;:'\")]<>")
+                            if p.endswith("}") and p.count("}") > p.count("{"):
+                                p = p.rstrip("}")
+                            if len(p) >= 4 and not IGNORED_STATIC_PATH_RE.search(p):
+                                api_paths.add(p)
 
                 for kw in AUTH_HINT_KEYWORDS:
                     if kw in sl:

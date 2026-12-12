@@ -13,6 +13,7 @@ Key invariants:
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Callable
 
 from . import config as cfg_mod
@@ -85,11 +86,12 @@ def omp_llm_skeptic(
         "oracle_result": hyp.get("oracle_result"),
         "duplicate_risk": hyp.get("duplicate_risk"),
     }
-    run = client.ask_json("skeptic", skeptic_model, system, str(user_payload))
+    run = client.ask_json("skeptic", skeptic_model, system, json.dumps(user_payload, ensure_ascii=False))
     if not run.items:
         return {
             **base,
             "decision": "REJECT",
+            "gateway_error": bool(run.fatal_gateway_error),
             "reasons": [f"@skeptic LLM gagal memberikan verdict JSON: {run.error}"],
         }
     verdict = run.items[0]

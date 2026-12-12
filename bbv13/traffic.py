@@ -43,10 +43,18 @@ def import_har(
     for r in (api_map or {}).get("retrofit_routes") or []:
         static_paths.add(str(r.get("path") or ""))
 
-    in_scope_endpoints: list[dict[str, Any]] = []
-    third_party_endpoints: list[dict[str, Any]] = []
+    in_scope_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    third_party_by_key: dict[tuple[str, str], dict[str, Any]] = {}
     third_party_origins: set[str] = set()
-    seen_keys: set[tuple[str, str]] = set()
+
+    def _is_richer(new_rec: dict[str, Any], old_rec: dict[str, Any]) -> bool:
+        old_s = int(old_rec.get("status") or 0)
+        new_s = int(new_rec.get("status") or 0)
+        old_unauth = old_s in (0, 401, 403)
+        new_ok = 200 <= new_s < 400
+        if old_unauth and new_ok:
+            return True
+        return len(new_rec.get("response_body_preview") or "") > len(old_rec.get("response_body_preview") or "") and new_ok
 
     for entry in entries:
         req = entry.get("request") or {}
@@ -77,10 +85,6 @@ def import_har(
             category, reason = scope_mod.THIRD_PARTY_OBSERVED, "scope_policy belum diset"
 
         key = (method, f"{parsed.scheme}://{parsed.netloc}{parsed.path}")
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-
         record = {
             "method": method,
             "url": redact.redact_text(url, limit=2048),
@@ -97,9 +101,13 @@ def import_har(
         }
 
         if category == scope_mod.IN_SCOPE_TARGET:
-            in_scope_endpoints.append(record)
+            prev = in_scope_by_key.get(key)
+            if prev is None or _is_richer(record, prev):
+                in_scope_by_key[key] = record
         else:
-            third_party_endpoints.append(record)
+            prev_tp = third_party_by_key.get(key)
+            if prev_tp is None or _is_richer(record, prev_tp):
+                third_party_by_key[key] = record
             try:
                 norm = scope_mod.normalize_origin(url)
                 third_party_origins.add(norm)
@@ -107,6 +115,9 @@ def import_har(
                     scope_policy.record_third_party(norm)
             except ValueError:
                 pass
+
+    in_scope_endpoints = list(in_scope_by_key.values())
+    third_party_endpoints = list(third_party_by_key.values())
 
     result = {
         "source_har": str(har_path),

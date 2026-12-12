@@ -43,6 +43,7 @@ def run_preflight(
     output_path: Path | None = None,
     audit_log: Path | None = None,
     timeout: float = 8.0,
+    probe_paths: list[str] | None = None,
 ) -> dict[str, Any]:
     """Check origin reachability and ENV account presence without leaking any secret values."""
     client = guard.GuardedClient(policy, audit_log=audit_log, timeout=timeout)
@@ -51,12 +52,24 @@ def run_preflight(
     reachable_count = 0
     edge_blocked_count = 0
     error_count = 0
+    fallback_paths = [
+        ("/" + p.lstrip("/")) for p in (probe_paths or []) if str(p).strip()
+    ][:2]
 
     for origin in policy.in_scope_origins:
         url = origin.rstrip("/") + "/"
         try:
             resp = client.request("GET", url, unit_id="preflight")
             is_edge, edge_reason = _detect_edge_block(resp.status, resp.headers, resp.body_text)
+            if is_edge and fallback_paths:
+                for fp in fallback_paths:
+                    fb_resp = client.request("GET", origin.rstrip("/") + fp, unit_id="preflight")
+                    fb_edge, _ = _detect_edge_block(fb_resp.status, fb_resp.headers, fb_resp.body_text)
+                    if not fb_edge:
+                        resp = fb_resp
+                        is_edge = False
+                        edge_reason = f"root '/' terkena edge block, namun path API {fp} reachable (HTTP {fb_resp.status})"
+                        break
             if is_edge:
                 edge_blocked_count += 1
                 state = "EDGE_BLOCKED"
@@ -110,16 +123,20 @@ def run_preflight(
         verdict = STATUS_UNREACHABLE
         advice = "Tidak ada origin in-scope yang dapat dijangkau dari host ini."
     elif accounts_ready and not any_account_ready:
-        verdict = STATUS_AUTH_MISSING
-        advice = "Origin dapat dijangkau! Set minimal BB_AUTH_A di environment variable untuk verifikasi terautentikasi (atau uji 0-vs-1 unauth dulu)."
+        verdict = STATUS_READY
+        advice = (
+            "Origin reachable! Menjalankan mode Android Multi-Chain & Single/Unauth Explore "
+            "(Auth A/B tidak wajib; set BB_AUTH opsional hanya jika ingin menguji sesi terautentikasi)."
+        )
     else:
         verdict = STATUS_READY
-        advice = "Origin reachable dan minimal 1 akun uji ENV siap; lanjutkan verifikasi penuh."
+        advice = "Origin reachable; siap menjalankan Android Multi-Chain & Explore -> Prove."
 
     report = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "project": policy.project,
         "verdict": verdict,
+        "auth_mode": "authenticated" if any_account_ready else "unauth_or_android_chains",
         "advice": advice,
         "origins": origins_report,
         "accounts": accounts_ready,

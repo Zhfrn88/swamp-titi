@@ -62,11 +62,64 @@ export default async function (pi: any) {
   });
 
   register("bb-roles", {
-    description: "Lihat/ubah model per role dan simpan permanen. Contoh: /bb-roles verifier=ergo atau /bb-roles preset free-fast",
+    description: "Lihat/ubah model per role (orchestrator, hunter, judge, verifier, collector). Contoh: /bb-roles orchestrator=jono-gateway/deepseek-n hunter=ergo judge=mimo",
     async handler(args: string, ctx: any) {
       const tokens = splitArgs(args || "");
       const res = await runV13(["internal", "roles", ...projectFlag(), ...tokens]);
       ctx?.ui?.notify?.(res.out.slice(0, 3500), res.ok ? "info" : "error");
+    },
+  });
+
+  register("bb-pick", {
+    description: "Pemilih model dinamis interaktif di dalam OMP untuk Orchestrator, Hunter, Judge, Verifier, Collector",
+    async handler(args: string, ctx: any) {
+      const tokens = splitArgs(args || "");
+      if (tokens.length > 0) {
+        const res = await runV13(["internal", "roles", ...projectFlag(), ...tokens]);
+        ctx?.ui?.notify?.(res.out.slice(0, 3500), res.ok ? "info" : "error");
+        return;
+      }
+      const mRes = await runV13(["internal", "models", "--json"]);
+      if (!mRes.ok) {
+        ctx?.ui?.notify?.(mRes.out.slice(0, 3500), "error");
+        return;
+      }
+      let models: Array<{ selector: string; contextWindow?: number }> = [];
+      try {
+        models = JSON.parse(mRes.out);
+      } catch {
+        ctx?.ui?.notify?.("Gagal memparse katalog model OMP.", "error");
+        return;
+      }
+      const selectFn = ctx?.ui?.select?.bind(ctx.ui);
+      if (!selectFn) {
+        const cur = await runV13(["internal", "roles", ...projectFlag()]);
+        const listPreview = models.slice(0, 25).map((m, i) => `  [${i + 1}] ${m.selector}`).join("\n");
+        ctx?.ui?.notify?.(
+          `${cur.out}\n\nGunakan /bb-roles <role>=<model_query> untuk mengganti:\n${listPreview}`.slice(0, 3500),
+          "info",
+        );
+        return;
+      }
+      const roleChoice = await selectFn("Pilih role BB V13 yang ingin diubah modelnya:", [
+        "orchestrator",
+        "hunter (analyst/explore)",
+        "verifier",
+        "judge (skeptic)",
+        "collector",
+        "all (semua role)",
+      ]);
+      if (!roleChoice) return;
+      const roleKey = String(roleChoice).split(" ")[0];
+      const modelLabels = models.map((m) => {
+        const ctxK = m.contextWindow ? `${Math.round(m.contextWindow / 1000)}K` : "?";
+        return `${m.selector} [${ctxK}]`;
+      });
+      const picked = await selectFn(`Pilih model OMP untuk role '${roleKey}':`, modelLabels);
+      if (!picked) return;
+      const selector = String(picked).split(" ")[0];
+      const upd = await runV13(["internal", "roles", ...projectFlag(), `${roleKey}=${selector}`]);
+      ctx?.ui?.notify?.(upd.out.slice(0, 3500), upd.ok ? "info" : "error");
     },
   });
 
@@ -101,6 +154,24 @@ export default async function (pi: any) {
     description: "Cek kesiapan tooling Android, emulator/device, proxy, dan katalog OMP",
     async handler(_args: string, ctx: any) {
       const res = await runV13(["doctor"]);
+      ctx?.ui?.notify?.(res.out.slice(0, 3500), res.ok ? "info" : "error");
+    },
+  });
+
+  register("bb-chains", {
+    description: "Ekstrak rantai source-to-sink Android (DeepLink -> WebView/API, Intent Redirection, Client Trust) tanpa perlu Auth A/B",
+    async handler(args: string, ctx: any) {
+      const tokens = splitArgs(args || "");
+      const res = await runV13(["internal", "chains", ...projectFlag(), ...tokens]);
+      ctx?.ui?.notify?.(res.out.slice(0, 3500), res.ok ? "info" : "error");
+    },
+  });
+
+  register("bb-explore", {
+    description: "Jalankan Fase-1 Reactive Explore (kreatif & anti-low-CVSS) untuk menemukan PoC sebelum Prove",
+    async handler(args: string, ctx: any) {
+      const tokens = splitArgs(args || "");
+      const res = await runV13(["internal", "explore", ...projectFlag(), ...tokens]);
       ctx?.ui?.notify?.(res.out.slice(0, 3500), res.ok ? "info" : "error");
     },
   });

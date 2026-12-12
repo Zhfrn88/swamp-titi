@@ -16,7 +16,9 @@ Internal subcommands (called by omp_ext/bbv13.ts slash commands & OMP agents):
     bb internal index --project SLUG --apk PATH [--previous]
     bb internal delta --project SLUG --old PATH --new PATH
     bb internal seams --project SLUG
+    bb internal chains --project SLUG [--seed]
     bb internal traffic --project SLUG --har PATH
+    bb internal explore --project SLUG [--max-surfaces N] [--max-turns N] [--live]
     bb internal verify --project SLUG --hypothesis HID [--spec PATH]
     bb internal report --project SLUG [--hypothesis HID]
     bb internal orchestrate --project SLUG [--max-steps N] [--resume]
@@ -60,6 +62,19 @@ def _cmd_android(argv: list[str]) -> int:
     ap.add_argument("--preset", choices=("balanced", "free-fast", "single"), default="balanced")
     ap.add_argument("--max-time", default="", help="Batas waktu sesi OMP (mis. 90m)")
     ap.add_argument("--max-steps", type=int, default=20, help="Batas langkah pada mode --headless")
+    ap.add_argument("--explore", action="store_true", help="Jalankan Fase-1 Reactive Explore sebelum Prove pada mode --headless")
+    ap.add_argument("--live", action="store_true", help="Gunakan model LLM OMP untuk Explore/Skeptic pada mode --headless")
+    ap.add_argument("--max-surfaces", type=int, default=15, help="Maksimum endpoint permukaan yang dieksplorasi")
+    ap.add_argument("--max-turns", type=int, default=5, help="Maksimum giliran reaktif per permukaan saat Explore")
+    ap.add_argument("--min-cvss", type=float, default=4.0, help="Ambang minimum CVSS untuk promosi PoC (anti-low-CVSS)")
+    ap.add_argument("--max-llm-calls", type=int, default=None, help="Batas opsional total panggilan LLM (default: tanpa batas)")
+    ap.add_argument("--pick-models", action="store_true", help="Tampilkan pemilih model interaktif saat start")
+    ap.add_argument("--no-pick", action="store_true", help="Lewati prompt pilih model saat start")
+    ap.add_argument("--orchestrator", default="", help="Override model Orchestrator saat start")
+    ap.add_argument("--hunter", default="", help="Override model Hunter (analyst/explore) saat start")
+    ap.add_argument("--judge", default="", help="Override model Judge (skeptic) saat start")
+    ap.add_argument("--verifier", default="", help="Override model Verifier saat start")
+    ap.add_argument("--collector", default="", help="Override model Collector saat start")
     ap.add_argument("--workspace", default="", help="Override root workspace")
     ap.add_argument("--dry-run", action="store_true", help="Cetak rencana peluncuran OMP tanpa mengeksekusi")
     args = ap.parse_args(normalized)
@@ -73,7 +88,7 @@ def _cmd_android(argv: list[str]) -> int:
     project = paths.validate_slug(args.project) if args.project else ""
 
     if args.headless:
-        from . import orchestrator, report as report_mod, scope as scope_mod, store as store_mod
+        from . import explorer, orchestrator, report as report_mod, scope as scope_mod, store as store_mod
 
         cfg = cfg_mod.load_config() or cfg_mod.V13Config()
         slug = _resolve_project(project, cfg)
@@ -82,20 +97,46 @@ def _cmd_android(argv: list[str]) -> int:
         if pol is None:
             raise ValueError(f"scope belum diinisialisasi di {ep.scope_file}")
         st = store_mod.EngagementStore(ep)
+        explore_res = None
+        if args.explore:
+            explore_res = explorer.run_explore_loop(
+                st,
+                pol,
+                cfg,
+                max_surfaces=args.max_surfaces,
+                max_turns=args.max_turns,
+                use_llm=args.live,
+                min_cvss=args.min_cvss,
+                max_llm_calls=args.max_llm_calls,
+            )
         loop_res = orchestrator.run_autonomous_loop(
             st,
             pol,
             cfg,
             max_steps=args.max_steps,
             resume=args.resume,
+            use_llm_skeptic=args.live,
         )
         rep_res = report_mod.generate_reports(
             st,
             require_independent_skeptic=cfg.assignment.require_independent_skeptic,
         )
-        _print_json({"orchestrator": loop_res, "reports": rep_res})
+        payload: dict[str, Any] = {"orchestrator": loop_res, "reports": rep_res}
+        if explore_res is not None:
+            payload["explore"] = explore_res
+        _print_json(payload)
         return 0
 
+    role_overrides = {
+        k: v for k, v in {
+            "orchestrator": args.orchestrator,
+            "hunter": args.hunter,
+            "judge": args.judge,
+            "verifier": args.verifier,
+            "collector": args.collector,
+        }.items() if v
+    }
+    pick_flag: bool | None = True if args.pick_models else (False if args.no_pick else None)
     info = launcher.launch_interactive(
         workspace=ws,
         project=project,
@@ -105,6 +146,8 @@ def _cmd_android(argv: list[str]) -> int:
         preset=args.preset,
         max_time=args.max_time,
         dry_run=args.dry_run,
+        pick_models=pick_flag,
+        role_overrides=role_overrides or None,
     )
     if args.dry_run:
         _print_json(info)
@@ -203,8 +246,11 @@ def _internal_roles(argv: list[str]) -> int:
         return 0
 
     print(f"Konfigurasi role tersimpan ({paths.global_config_path()}):")
-    for role in cfg_mod.ROLES:
-        print(f"  {role:<13} -> {cfg.roles.get(role, '-')}")
+    print(f"  orchestrator  -> {cfg.roles.get('orchestrator', '-')}")
+    print(f"  hunter        -> {cfg.roles.get('analyst', '-')}  (alias: analyst)")
+    print(f"  verifier      -> {cfg.roles.get('verifier', '-')}")
+    print(f"  judge         -> {cfg.roles.get('skeptic', '-')}  (alias: skeptic)")
+    print(f"  collector     -> {cfg.roles.get('collector', '-')}")
     for w in warnings:
         print(f"  [WARN] {w}")
     return 0
@@ -273,6 +319,8 @@ def _internal_scope(argv: list[str]) -> int:
     ap.add_argument("--origin", action="append", default=[])
     ap.add_argument("--package", action="append", default=[])
     ap.add_argument("--allow-private-lab", action="store_true")
+    ap.add_argument("--allow-in-scope-redirects", action="store_true")
+    ap.add_argument("--max-race-concurrency", type=int, default=3)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
@@ -290,9 +338,10 @@ def _internal_scope(argv: list[str]) -> int:
             in_scope_origins=origins,
             in_scope_packages=list(args.package),
             allow_private_lab=bool(args.allow_private_lab),
+            allow_in_scope_redirects=bool(args.allow_in_scope_redirects),
+            max_race_concurrency=max(2, min(int(args.max_race_concurrency or 3), 24)),
             accounts={
                 "account_a": {"headers_env": {"Authorization": "BB_AUTH_A"}},
-                "account_b": {"headers_env": {"Authorization": "BB_AUTH_B"}},
             },
         )
         scope_mod.save_scope(pol, ep.scope_file)
@@ -459,6 +508,46 @@ def _internal_seams(argv: list[str]) -> int:
     return 0
 
 
+def _internal_chains(argv: list[str]) -> int:
+    from . import android_chains, store as store_mod
+
+    ap = argparse.ArgumentParser(prog="bb internal chains")
+    ap.add_argument("--project", default="")
+    ap.add_argument("--seed", action="store_true", help="Masukkan temuan rantai Android ke antrean hipotesis")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    cfg = cfg_mod.load_config()
+    slug = _resolve_project(args.project, cfg)
+    ep = paths.EngagementPaths(paths.workspace_root(), slug)
+    idx_file = ep.apk_current_dir / "index.json"
+    if not idx_file.is_file():
+        raise FileNotFoundError(f"belum ada index APK di {idx_file}; jalankan `bb internal index` dulu")
+    idx_data = json.loads(idx_file.read_text(encoding="utf-8"))
+    contracts_data = json.loads(ep.contracts_file.read_text(encoding="utf-8")) if ep.contracts_file.is_file() else None
+    out_file = ep.apk_current_dir / "android_chains.json"
+    res = android_chains.extract_android_chains(idx_data, contracts_data=contracts_data, out_file=out_file)
+
+    seeded: list[str] = []
+    if args.seed:
+        st = store_mod.EngagementStore(ep)
+        existing_titles = {h.get("title", "") for h in st.list_hypotheses()}
+        for item in res.get("hypotheses") or []:
+            if item.get("title") not in existing_titles:
+                rec = st.add_hypothesis(item)
+                seeded.append(rec["id"])
+                existing_titles.add(item.get("title", ""))
+        res["seeded_ids"] = seeded
+
+    if args.json:
+        _print_json(res)
+    else:
+        print(f"Android Chains `{slug}` -> total={res['chain_count']}" + (f" seeded={len(seeded)}" if args.seed else ""))
+        for c in res["chains"][:15]:
+            print(f"  - [{c['chain_type']}] {c['title']} (prio={c['priority']})")
+    return 0
+
+
 def _internal_pause(argv: list[str]) -> int:
     from . import store as store_mod
 
@@ -507,8 +596,8 @@ def _internal_probe_models(argv: list[str]) -> int:
             run = client.ask_json(
                 "probe",
                 sel,
-                'Return ONLY valid JSON: {"ok": true}',
-                "Health check probe.",
+                'Return ONLY valid JSON: {"ok": true}. Do NOT invoke any tools.',
+                'Respond with {"ok": true} and nothing else.',
                 use_cache=False,
             )
             results.append({
@@ -606,6 +695,7 @@ def _internal_orchestrate(argv: list[str]) -> int:
     ap.add_argument("--project", required=True)
     ap.add_argument("--max-steps", type=int, default=20)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--live", action="store_true")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
@@ -615,11 +705,58 @@ def _internal_orchestrate(argv: list[str]) -> int:
         raise ValueError(f"scope belum ada di {ep.scope_file}")
     st = store_mod.EngagementStore(ep)
     cfg = cfg_mod.load_config() or cfg_mod.V13Config()
-    res = orchestrator.run_autonomous_loop(st, pol, cfg, max_steps=args.max_steps, resume=args.resume)
+    res = orchestrator.run_autonomous_loop(
+        st,
+        pol,
+        cfg,
+        max_steps=args.max_steps,
+        resume=args.resume,
+        use_llm_skeptic=args.live,
+    )
     if args.json:
         _print_json(res)
     else:
         print(f"Orchestrator selesai: processed={res['processed']} verified={res['verified']} normal={res['normal']} pruned={res['pruned']}")
+    return 0
+
+
+def _internal_explore(argv: list[str]) -> int:
+    from . import explorer, scope as scope_mod, store as store_mod
+
+    ap = argparse.ArgumentParser(prog="bb internal explore")
+    ap.add_argument("--project", default="")
+    ap.add_argument("--max-surfaces", type=int, default=15)
+    ap.add_argument("--max-turns", type=int, default=5)
+    ap.add_argument("--min-cvss", type=float, default=4.0)
+    ap.add_argument("--max-llm-calls", type=int, default=None)
+    ap.add_argument("--live", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    cfg = cfg_mod.load_config() or cfg_mod.V13Config()
+    slug = _resolve_project(args.project, cfg)
+    ep = paths.EngagementPaths(paths.workspace_root(), slug)
+    pol = scope_mod.load_scope(ep.scope_file)
+    if pol is None:
+        raise ValueError(f"scope belum ada di {ep.scope_file}")
+    st = store_mod.EngagementStore(ep)
+    res = explorer.run_explore_loop(
+        st,
+        pol,
+        cfg,
+        max_surfaces=args.max_surfaces,
+        max_turns=args.max_turns,
+        use_llm=args.live,
+        min_cvss=args.min_cvss,
+        max_llm_calls=args.max_llm_calls,
+    )
+    if args.json:
+        _print_json(res)
+    else:
+        print(
+            f"Explore `{slug}` selesai: surfaces={res['surfaces_explored']} "
+            f"promoted={len(res['promoted_hypotheses'])} suppressed_low={res['suppressed_low_impact']}"
+        )
     return 0
 
 
@@ -638,7 +775,22 @@ def _internal_preflight(argv: list[str]) -> int:
     pol = scope_mod.load_scope(ep.scope_file)
     if pol is None:
         raise ValueError(f"scope belum ada di {ep.scope_file}")
-    res = preflight.run_preflight(pol, output_path=ep.preflight_file, audit_log=ep.audit_log_file, timeout=args.timeout)
+
+    probe_paths: list[str] = []
+    if ep.contracts_file.is_file():
+        try:
+            cdata = json.loads(ep.contracts_file.read_text(encoding="utf-8"))
+            probe_paths = [str(c.get("path_template") or "") for c in (cdata.get("contracts") or []) if "{" not in str(c.get("path_template") or "")]
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    res = preflight.run_preflight(
+        pol,
+        output_path=ep.preflight_file,
+        audit_log=ep.audit_log_file,
+        timeout=args.timeout,
+        probe_paths=probe_paths,
+    )
     if args.json:
         _print_json(res)
     else:
@@ -730,9 +882,11 @@ INTERNAL_HANDLERS = {
     "index": _internal_index,
     "delta": _internal_delta,
     "seams": _internal_seams,
+    "chains": _internal_chains,
     "traffic": _internal_traffic,
     "contracts": _internal_contracts,
     "preflight": _internal_preflight,
+    "explore": _internal_explore,
     "verify": _internal_verify,
     "skeptic": _internal_skeptic,
     "report": _internal_report,

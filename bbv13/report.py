@@ -29,6 +29,7 @@ def render_report_markdown(
     ores = hyp.get("oracle_result") or {}
     skeptic = hyp.get("skeptic_review") or {}
     dup = hyp.get("duplicate_risk") or {}
+    impact = hyp.get("impact_assessment") or {}
     refs = hyp.get("evidence_refs") or []
 
     lines: list[str] = [
@@ -76,8 +77,10 @@ def render_report_markdown(
 
     lines += [
         "",
-        "## 5. Penilaian Risiko Duplikat (Jujur / Struktural)",
-        f"- **Risk Level**: `{dup.get('risk_level', 'UNKNOWN')}` (score: `{dup.get('score', '-')}` / 100)",
+        "## 5. Penilaian Impact / CVSS & Risiko Duplikat",
+        f"- **Severity / CVSS**: `{impact.get('severity', 'UNKNOWN')}` (`{impact.get('cvss_score', '-')}` / 10.0) | Suppressed: `{impact.get('suppress_low_value', False)}`",
+        f"- **Impact Primitives**: `{', '.join(impact.get('impact_primitives') or ['-'])}`",
+        f"- **Duplicate Risk**: `{dup.get('risk_level', 'UNKNOWN')}` (score: `{dup.get('score', '-')}` / 100)",
         f"- **Fingerprint**: `{dup.get('fingerprint', '-')}` (`{dup.get('endpoint_template', '-')}`)",
     ]
     for f in dup.get("factors") or []:

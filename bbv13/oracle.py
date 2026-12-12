@@ -56,13 +56,34 @@ def _header_get(headers: dict[str, str] | None, name: str) -> str | None:
     return None
 
 
-def _match_assertion(resp: dict[str, Any], rule: dict[str, Any]) -> tuple[bool, str]:
+def _resolve_operand(operand: Any, responses: dict[str, dict[str, Any]], fallback_resp: dict[str, Any]) -> tuple[bool, Any]:
+    """Resolve `<step>:<json_pointer>` or literal operand for cross-response invariants."""
+    if not isinstance(operand, str) or ":" not in operand:
+        return True, operand
+    step_name, ptr = operand.split(":", 1)
+    step_key = step_name.strip()
+    if step_key in ("probe", "baseline", "replay", "readback"):
+        target_resp = responses.get(step_key)
+        if not target_resp:
+            return False, None
+        if ptr.strip() == "@status":
+            return True, int(target_resp.get("status") or 0)
+        return json_pointer(target_resp.get("json_body"), ptr)
+    return True, operand
+
+
+def _match_assertion(
+    resp: dict[str, Any],
+    rule: dict[str, Any],
+    responses: dict[str, dict[str, Any]] | None = None,
+) -> tuple[bool, str]:
     """Evaluate one semantic assertion against a normalized response dict."""
     kind = str(rule.get("kind") or "status").lower()
     status = int(resp.get("status") or 0)
     body_json = resp.get("json_body")
     body_text = str(resp.get("body_text") or "")
     headers = resp.get("headers") or {}
+    ctx_resps = responses or {}
 
     if kind == "status_in":
         allowed = [int(x) for x in (rule.get("values") or [])]
@@ -73,6 +94,12 @@ def _match_assertion(resp: dict[str, Any], rule: dict[str, Any]) -> tuple[bool, 
         disallowed = [int(x) for x in (rule.get("values") or [])]
         ok = status not in disallowed
         return ok, f"status={status} not in {disallowed}"
+
+    if kind == "status_differs_from_baseline":
+        base = ctx_resps.get("baseline") or {}
+        base_status = int(base.get("status") or 0)
+        ok = bool(base) and status != base_status
+        return ok, f"status={status} != baseline_status={base_status}"
 
     if kind == "json_pointer_equals":
         found, val = json_pointer(body_json, str(rule.get("pointer") or ""))
@@ -85,6 +112,31 @@ def _match_assertion(resp: dict[str, Any], rule: dict[str, Any]) -> tuple[bool, 
         forbidden = rule.get("forbidden")
         ok = found and val != forbidden
         return ok, f"pointer {rule.get('pointer')}={val!r} != {forbidden!r}"
+
+    if kind in ("json_pointer_lt", "json_pointer_lte", "json_pointer_gt", "json_pointer_gte"):
+        found, val = json_pointer(body_json, str(rule.get("pointer") or ""))
+        target = rule.get("value")
+        try:
+            fval = float(val)
+            ftarget = float(target)
+        except (TypeError, ValueError):
+            return False, f"pointer {rule.get('pointer')}={val!r} bukan numerik terhadap {target!r}"
+        ops = {
+            "json_pointer_lt": (fval < ftarget, "<"),
+            "json_pointer_lte": (fval <= ftarget, "<="),
+            "json_pointer_gt": (fval > ftarget, ">"),
+            "json_pointer_gte": (fval >= ftarget, ">="),
+        }
+        ok, sym = ops[kind]
+        return ok, f"pointer {rule.get('pointer')}={fval} {sym} {ftarget}"
+
+    if kind == "json_pointer_differs_from_baseline":
+        ptr = str(rule.get("pointer") or "")
+        found_p, val_p = json_pointer(body_json, ptr)
+        base = ctx_resps.get("baseline") or {}
+        found_b, val_b = json_pointer(base.get("json_body"), ptr)
+        ok = found_p and found_b and val_p != val_b
+        return ok, f"pointer {ptr}={val_p!r} != baseline={val_b!r}"
 
     if kind == "json_pointer_contains":
         found, val = json_pointer(body_json, str(rule.get("pointer") or ""))
@@ -102,6 +154,11 @@ def _match_assertion(resp: dict[str, Any], rule: dict[str, Any]) -> tuple[bool, 
         ok = needle in body_text
         return ok, f"body contains {needle!r}"
 
+    if kind == "body_contains_any":
+        needles = [str(n) for n in (rule.get("needles") or []) if str(n)]
+        matched = [n for n in needles if n in body_text]
+        return bool(matched), f"body contains any of {needles!r} (matched={matched!r})"
+
     if kind == "body_regex":
         pat = str(rule.get("pattern") or "")
         ok = bool(re.search(pat, body_text))
@@ -113,6 +170,42 @@ def _match_assertion(resp: dict[str, Any], rule: dict[str, Any]) -> tuple[bool, 
         expected = str(rule.get("expected") or "")
         ok = hval is not None and hval.lower() == expected.lower()
         return ok, f"header {hname}={hval!r} == {expected!r}"
+
+    if kind in ("concurrency_ok_count_gte", "concurrency_ok_count_gt"):
+        found, val = json_pointer(body_json, "/_concurrency/ok_2xx_count")
+        try:
+            count = int(val) if found else 0
+            thresh = int(rule.get("value") or 2)
+        except (TypeError, ValueError):
+            return False, "parameter concurrency threshold tidak valid"
+        ok = (count >= thresh) if kind == "concurrency_ok_count_gte" else (count > thresh)
+        sym = ">=" if kind == "concurrency_ok_count_gte" else ">"
+        return ok, f"concurrency ok_2xx_count={count} {sym} {thresh}"
+
+    if kind == "invariant_compare":
+        ok_l, lval = _resolve_operand(rule.get("left"), ctx_resps, resp)
+        ok_r, rval = _resolve_operand(rule.get("right"), ctx_resps, resp)
+        op = str(rule.get("op") or "==")
+        if not ok_l or not ok_r:
+            return False, f"invariant_compare gagal resolve operand ({rule.get('left')} {op} {rule.get('right')})"
+        try:
+            if op == "==":
+                ok = lval == rval
+            elif op == "!=":
+                ok = lval != rval
+            elif op == "<":
+                ok = float(lval) < float(rval)
+            elif op == "<=":
+                ok = float(lval) <= float(rval)
+            elif op == ">":
+                ok = float(lval) > float(rval)
+            elif op == ">=":
+                ok = float(lval) >= float(rval)
+            else:
+                return False, f"operator invariant tidak dikenal: {op!r}"
+        except (TypeError, ValueError):
+            return False, f"invariant_compare tipe tidak cocok: {lval!r} {op} {rval!r}"
+        return ok, f"invariant {lval!r} {op} {rval!r}"
 
     return False, f"jenis assertion tidak dikenal: {kind!r}"
 
@@ -141,7 +234,7 @@ def evaluate_verification(
             return False
         all_ok = True
         for rule in rule_list:
-            ok, detail = _match_assertion(resp, rule)
+            ok, detail = _match_assertion(resp, rule, responses=responses)
             checks.append({"step": resp_key, "ok": ok, "detail": detail})
             if not ok:
                 all_ok = False
@@ -275,5 +368,12 @@ def blockers(hypothesis: dict[str, Any], require_independent_skeptic: bool = Tru
             issues.append(f"keputusan @skeptic bukan APPROVE (saat ini: {skeptic.get('decision')})")
         if require_independent_skeptic and skeptic.get("independent_model") is False:
             issues.append("@skeptic menggunakan model yang sama dengan @verifier")
+
+    impact = hypothesis.get("impact_assessment") or {}
+    if impact.get("suppress_low_value"):
+        issues.append(
+            f"diblokir Impact/CVSS Gate (CVSS {impact.get('cvss_score', 0)}): "
+            f"{impact.get('reason', 'dampak terlalu rendah / potensi duplikat tinggi')}"
+        )
 
     return issues

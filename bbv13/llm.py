@@ -186,7 +186,10 @@ def extract_assistant_text(stdout: str) -> tuple[str, dict, float]:
     if final is None:
         return "", {}, 0.0
     texts = [c.get("text", "") for c in (final.get("content") or []) if c.get("type") == "text"]
-    return "\n".join(texts), usage, secs
+    joined = "\n".join(texts)
+    if not joined.strip() and final.get("errorMessage"):
+        return f"[OMP_ERROR] {final.get('errorMessage')}", usage, secs
+    return joined, usage, secs
 
 
 @dataclass
@@ -201,6 +204,7 @@ class LLMRun:
     cached: bool = False
     error: str = ""
     stderr: str = ""
+    fatal_gateway_error: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -218,12 +222,15 @@ class LLMRun:
 class OMPClient:
     """Headless OMP helper for structured tasks (scope intake, batch classification, judge)."""
 
-    def __init__(self, cache_dir: Path, timeout: int = 300, retries: int = 1):
+    def __init__(self, cache_dir: Path, timeout: int = 180, retries: int = 3, max_calls: int | None = None):
         self.binary = omp_binary()
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
-        self.retries = retries
+        self.retries = max(0, int(retries))
+        self.max_calls = int(max_calls) if max_calls is not None else None
+        self.calls_made = 0
+        self.consecutive_gateway_errors = 0
 
     @staticmethod
     def _cache_key(model: str, system: str, user: str) -> str:
@@ -249,48 +256,102 @@ class OMPClient:
             except (OSError, KeyError, json.JSONDecodeError):
                 pass
 
+        if self.max_calls is not None and self.calls_made >= self.max_calls:
+            return LLMRun(
+                role=role,
+                model=model,
+                items=[],
+                text="",
+                error=f"batas panggilan LLM ({self.max_calls}) tercapai",
+                fatal_gateway_error=True,
+            )
+
         prompt = user
         last_error = ""
         last_stderr = ""
         started = time.monotonic()
 
         for attempt in range(1, self.retries + 2):
+            if self.max_calls is not None and self.calls_made >= self.max_calls:
+                break
+            self.calls_made += 1
             text, usage, _secs, rc, stderr = self._run_once(model, system, prompt)
             last_stderr = stderr
+            if text.startswith("[OMP_ERROR]"):
+                self.consecutive_gateway_errors += 1
+                last_error = text
+                if attempt <= self.retries:
+                    time.sleep(0.5)
+                    continue
+                return LLMRun(
+                    role=role,
+                    model=model,
+                    items=[],
+                    text=text,
+                    usage=usage,
+                    seconds=time.monotonic() - started,
+                    attempts=attempt,
+                    error=last_error,
+                    stderr=last_stderr[:600],
+                    fatal_gateway_error=True,
+                )
             if rc != 0 and not text.strip():
+                self.consecutive_gateway_errors += 1
                 last_error = f"omp gagal (rc={rc}): {stderr.strip()[:240] or 'tanpa stderr'}"
-            else:
-                items = collect_json_items(text, list_wrapper_key=list_wrapper_key)
-                if items:
-                    elapsed = time.monotonic() - started
-                    run = LLMRun(
-                        role=role,
-                        model=model,
-                        items=items,
-                        text=text,
-                        usage=usage,
-                        seconds=elapsed,
-                        attempts=attempt,
-                    )
-                    if use_cache:
-                        cache_path.write_text(
-                            json.dumps(
-                                {"items": items, "text": text, "usage": usage, "seconds": elapsed},
-                                ensure_ascii=False,
-                            ),
-                            encoding="utf-8",
-                        )
-                    return run
-                last_error = (
-                    f"output tidak mengandung JSON valid "
-                    f"(preview={text.strip()[:160]!r}; stderr={stderr.strip()[:120]!r})"
+                if attempt <= self.retries:
+                    time.sleep(0.5)
+                    continue
+                return LLMRun(
+                    role=role,
+                    model=model,
+                    items=[],
+                    text="",
+                    seconds=time.monotonic() - started,
+                    attempts=attempt,
+                    error=last_error,
+                    stderr=last_stderr[:600],
+                    fatal_gateway_error=True,
                 )
 
-            prompt = (
-                user
-                + "\n\nOUTPUT SEBELUMNYA GAGAL PARSE JSON. "
-                "Keluarkan HANYA JSON valid (tanpa narasi dan tanpa penjelasan)."
+            self.consecutive_gateway_errors = 0
+            items = collect_json_items(text, list_wrapper_key=list_wrapper_key)
+            if items:
+                elapsed = time.monotonic() - started
+                run = LLMRun(
+                    role=role,
+                    model=model,
+                    items=items,
+                    text=text,
+                    usage=usage,
+                    seconds=elapsed,
+                    attempts=attempt,
+                )
+                if use_cache:
+                    cache_path.write_text(
+                        json.dumps(
+                            {"items": items, "text": text, "usage": usage, "seconds": elapsed},
+                            ensure_ascii=False,
+                        ),
+                        encoding="utf-8",
+                    )
+                return run
+            last_error = (
+                f"output tidak mengandung JSON valid "
+                f"(preview={text.strip()[:160]!r}; stderr={stderr.strip()[:120]!r})"
             )
+
+            if "<tool_call>" in text:
+                prompt = (
+                    user
+                    + "\n\nDILARANG memanggil tool/bash (<tool_call>). "
+                    "Keluarkan HANYA 1 objek JSON valid sekarang."
+                )
+            else:
+                prompt = (
+                    user
+                    + "\n\nOUTPUT SEBELUMNYA GAGAL PARSE JSON. "
+                    "Keluarkan HANYA JSON valid (tanpa narasi dan tanpa penjelasan)."
+                )
 
         return LLMRun(
             role=role,
@@ -317,11 +378,14 @@ class OMPClient:
             "-p",
             "--mode", "json",
             "--no-tools",
+            "--tools", "",
             "--no-session",
             "--no-context-files",
             "--no-skills",
+            "--no-rules",
             "--no-lsp",
             "--no-extensions",
+            "--no-pty",
             "--system-prompt", system,
             "--model", model,
             prompt_arg,

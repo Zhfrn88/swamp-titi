@@ -145,6 +145,54 @@ def build_omp_command(
     return cmd, env, overlay_path
 
 
+def interactive_role_picker(
+    cfg: cfg_mod.V13Config,
+    models: list[discovery.Model] | None = None,
+    *,
+    input_fn=input,
+    output_fn=print,
+) -> cfg_mod.V13Config:
+    """Interactively pick models for Orchestrator, Hunter, Verifier, Judge, Collector from live OMP catalog."""
+    catalog_models = models if models is not None else discovery.catalog()
+    output_fn("\n=== Katalog Model Live OMP ===")
+    for idx, m in enumerate(catalog_models, start=1):
+        ctx = f"{m.context // 1000:,}K" if m.context else "?"
+        output_fn(f"  [{idx:>2}] {m.selector:<48} ({ctx})")
+
+    output_fn("\nPilih model per role (ketik nomor 1..N, query/nama model, atau Enter untuk tetap):")
+    role_prompts = [
+        ("orchestrator", "Orchestrator"),
+        ("hunter", "Hunter (analyst/explore)"),
+        ("verifier", "Verifier"),
+        ("judge", "Judge (skeptic)"),
+        ("collector", "Collector"),
+    ]
+    for role_key, label in role_prompts:
+        canonical = cfg_mod.normalize_role_name(role_key)
+        cur = cfg.roles.get(canonical, "-")
+        while True:
+            raw = input_fn(f"  {label:<26} [{cur}]: ").strip()
+            if not raw:
+                break
+            if raw.isdigit():
+                num = int(raw)
+                if 1 <= num <= len(catalog_models):
+                    cfg.roles[canonical] = catalog_models[num - 1].selector
+                    output_fn(f"    -> {label} = {cfg.roles[canonical]}")
+                    break
+                output_fn(f"    [!] Nomor harus 1..{len(catalog_models)}")
+                continue
+            try:
+                chosen = cfg_mod.update_role_model(cfg, role_key, raw, catalog_models)
+                output_fn(f"    -> {label} = {chosen}")
+                break
+            except cfg_mod.ConfigError as exc:
+                output_fn(f"    [!] {exc}")
+
+    cfg_mod.save_config(cfg)
+    return cfg
+
+
 def launch_interactive(
     workspace: Path,
     project: str = "",
@@ -154,6 +202,8 @@ def launch_interactive(
     preset: str = "balanced",
     max_time: str = "",
     dry_run: bool = False,
+    pick_models: bool | None = None,
+    role_overrides: dict[str, str] | None = None,
 ) -> dict:
     """Synchronize persisted config and start the interactive OMP terminal session."""
     cfg, created = ensure_config(preset=preset)
@@ -161,6 +211,30 @@ def launch_interactive(
     if project and project != cfg.default_project:
         cfg.default_project = project
         cfg_mod.save_config(cfg)
+
+    if role_overrides:
+        models = discovery.catalog()
+        for rkey, query in role_overrides.items():
+            if query:
+                cfg_mod.update_role_model(cfg, rkey, query, models)
+        cfg_mod.save_config(cfg)
+
+    should_pick = (
+        bool(pick_models)
+        if pick_models is not None
+        else (not dry_run and not resume and sys.stdin.isatty() and not role_overrides)
+    )
+    if should_pick and not dry_run:
+        models = discovery.catalog()
+        print("=== BB V13 Android — Konfigurasi Awal Model ===")
+        print(f"  orchestrator -> {cfg.roles.get('orchestrator', '-')}")
+        print(f"  hunter       -> {cfg.roles.get('analyst', '-')}")
+        print(f"  verifier     -> {cfg.roles.get('verifier', '-')}")
+        print(f"  judge        -> {cfg.roles.get('skeptic', '-')}")
+        print(f"  collector    -> {cfg.roles.get('collector', '-')}")
+        ans = input("Ubah pilihan model sebelum masuk OMP? [y/N]: ").strip().lower()
+        if ans in ("y", "yes", "ya"):
+            interactive_role_picker(cfg, models=models)
 
     hints = []
     if effective_project:
@@ -199,9 +273,12 @@ def launch_interactive(
 
     print("=== BB V13 Android (OMP Interactive) ===")
     print(f"config : {info['config_path']}" + (" (baru dibuat dari katalog OMP)" if created else ""))
-    for role in cfg_mod.ROLES:
-        print(f"  {role:<13} -> {cfg.roles.get(role, '-')}")
-    print("Perintah cepat di dalam OMP: /bb-models · /bb-roles · /bb-assign · /bb-scope · /bb-status · /bb-doctor")
+    print(f"  orchestrator  -> {cfg.roles.get('orchestrator', '-')}")
+    print(f"  hunter        -> {cfg.roles.get('analyst', '-')}")
+    print(f"  verifier      -> {cfg.roles.get('verifier', '-')}")
+    print(f"  judge         -> {cfg.roles.get('skeptic', '-')}")
+    print(f"  collector     -> {cfg.roles.get('collector', '-')}")
+    print("Perintah cepat di dalam OMP: /bb-pick · /bb-models · /bb-roles · /bb-explore · /bb-chains · /bb-scope · /bb-status · /bb-doctor")
     print()
 
     proc = subprocess.run(cmd, cwd=str(workspace), env=env)

@@ -22,7 +22,23 @@ from . import scope as scope_mod
 from .store import STATUS_DEPRIORITIZED, STATUS_PENDING, atomic_write_json
 
 RETROFIT_RE = re.compile(r'@(GET|POST|PUT|PATCH|DELETE|HEAD)\s*\(\s*"([^"]+)"\s*\)')
+RETROFIT_HTTP_RE = re.compile(r'@HTTP\s*\([^)]*method\s*=\s*"([A-Z]+)"[^)]*path\s*=\s*"([^"]+)"', re.S)
 HEADER_ANN_RE = re.compile(r'@Header(?:s)?\s*\(\s*"([^"]+)"\s*\)')
+VENDOR_JADX_PREFIXES = (
+    "androidx/",
+    "android/support/",
+    "kotlin/",
+    "kotlinx/",
+    "com/google/android/",
+    "com/google/gson/",
+    "com/google/protobuf/",
+    "com/squareup/",
+    "okhttp3/",
+    "okio/",
+    "retrofit2/",
+    "io/reactivex/",
+    "org/apache/",
+)
 
 TENANT_PARAM_RE = re.compile(
     r"(?i)(?:user|account|tenant|org|organization|member|profile|order|invoice|ticket|wallet|document|file|record|project)s?/(?:\{[^}]+\}|:[a-z0-9_]+|[0-9]+|[a-f0-9-]{8,})"
@@ -35,28 +51,52 @@ STATE_MUTATION_RE = re.compile(
 )
 
 
-def _scan_jadx_routes(jadx_dir: Path | None) -> list[dict[str, Any]]:
-    """Extract Retrofit HTTP annotations and custom auth headers from jadx Java sources if available."""
+def _scan_jadx_routes(jadx_dir: Path | None, package_name: str = "") -> list[dict[str, Any]]:
+    """Extract Retrofit HTTP annotations and custom auth headers from jadx Java sources, prioritizing app package."""
     if jadx_dir is None or not jadx_dir.is_dir():
         return []
-    found: list[dict[str, Any]] = []
-    files_scanned = 0
+    pkg_prefix = package_name.replace(".", "/").strip("/")
+    app_files: list[Path] = []
+    other_files: list[Path] = []
     for java_file in jadx_dir.rglob("*.java"):
-        if files_scanned >= 1500:
-            break
-        files_scanned += 1
+        rel = java_file.relative_to(jadx_dir).as_posix()
+        if rel.startswith(VENDOR_JADX_PREFIXES):
+            continue
+        if pkg_prefix and rel.startswith(pkg_prefix):
+            app_files.append(java_file)
+        else:
+            other_files.append(java_file)
+
+    ordered = app_files + other_files
+    found: list[dict[str, Any]] = []
+    for java_file in ordered[:5000]:
         try:
             text = java_file.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if "@GET" not in text and "@POST" not in text and "@PUT" not in text and "@PATCH" not in text and "@DELETE" not in text:
+        if (
+            "@GET" not in text
+            and "@POST" not in text
+            and "@PUT" not in text
+            and "@PATCH" not in text
+            and "@DELETE" not in text
+            and "@HTTP" not in text
+        ):
             continue
         headers = HEADER_ANN_RE.findall(text)
+        rel_path = str(java_file.relative_to(jadx_dir))
         for verb, path in RETROFIT_RE.findall(text):
             found.append({
                 "method": verb.upper(),
                 "path": path.strip(),
-                "source_file": str(java_file.relative_to(jadx_dir)),
+                "source_file": rel_path,
+                "headers": headers[:8],
+            })
+        for verb, path in RETROFIT_HTTP_RE.findall(text):
+            found.append({
+                "method": verb.upper(),
+                "path": path.strip(),
+                "source_file": rel_path,
                 "headers": headers[:8],
             })
     return found
@@ -107,7 +147,7 @@ def extract_seams(
     delta_sdks = set((delta or {}).get("added_sdks") or [])
 
     jadx_dir = Path(index_data["jadx_sources_dir"]) if index_data.get("jadx_sources_dir") else None
-    retrofit_routes = _scan_jadx_routes(jadx_dir)
+    retrofit_routes = _scan_jadx_routes(jadx_dir, package_name=str(index_data.get("package") or ""))
 
     in_scope_hosts: set[str] = set()
     third_party_hosts: set[str] = set()

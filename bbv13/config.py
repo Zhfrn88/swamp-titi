@@ -22,6 +22,13 @@ ROLES: tuple[str, ...] = (
     "skeptic",
 )
 
+ROLE_ALIASES: dict[str, str] = {
+    "hunter": "analyst",
+    "explorer": "analyst",
+    "judge": "skeptic",
+    "reviewer": "skeptic",
+}
+
 DEFAULT_TRACKS: tuple[str, ...] = (
     "backend_auth_trust",
     "cross_tenant_api",
@@ -152,6 +159,11 @@ class V13Config:
         for role in ROLES:
             if self.roles.get(role):
                 model_roles[role] = self.roles[role]
+        # Friendly aliases (`@hunter`, `@judge`) inside OMP
+        if self.roles.get("analyst"):
+            model_roles["hunter"] = self.roles["analyst"]
+        if self.roles.get("skeptic"):
+            model_roles["judge"] = self.roles["skeptic"]
         return {
             "modelRoleStorage": "project",
             "modelRoles": model_roles,
@@ -276,13 +288,18 @@ def build_default_from_catalog(models: list[discovery.Model], preset: str = "bal
     return cfg
 
 
+def normalize_role_name(role: str) -> str:
+    key = role.strip().lower()
+    return ROLE_ALIASES.get(key, key)
+
+
 def update_role_model(cfg: V13Config, role: str, query_or_selector: str,
                       models: list[discovery.Model]) -> str:
     """Resolve query/selector against live catalog and assign to one role (or `all`)."""
-    role_key = role.strip().lower()
+    role_key = normalize_role_name(role)
     if role_key != "all" and role_key not in ROLES:
-        raise ConfigError(f"role tidak dikenal: {role!r} (pilihan: {', '.join(ROLES)}, all)")
-    matches = discovery.find(models, query_or_selector, require_tools=(role_key != "skeptic"))
+        raise ConfigError(f"role tidak dikenal: {role!r} (pilihan: {', '.join(ROLES)}, hunter, judge, all)")
+    matches = discovery.find(models, query_or_selector, require_tools=(role_key not in ("skeptic",)))
     if not matches:
         matches = discovery.find(models, query_or_selector, require_tools=False)
     if not matches:

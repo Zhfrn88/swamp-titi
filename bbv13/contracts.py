@@ -20,6 +20,10 @@ from . import dedup, redact
 from . import scope as scope_mod
 from .store import atomic_write_json
 
+STATIC_ASSET_EXT_RE = re.compile(
+    r"\.(?:png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot|css|map|mp4|webm)$",
+    re.IGNORECASE,
+)
 ID_KEY_RE = re.compile(
     r"(?:(?:^|_)(?:id|uid|uuid|code|number)$|(?:order|basket|cart|user|account|tenant|member|loyalty|card|rma|invoice|payment|txn|voucher|promo)id$)",
     re.IGNORECASE,
@@ -100,6 +104,11 @@ def build_contracts_from_har(
 
         origin = scope_mod.normalize_origin(url)
         tpl_path = dedup.normalize_endpoint_template(url)
+        if STATIC_ASSET_EXT_RE.search(tpl_path):
+            continue
+        raw_path = parsed.path or "/"
+        redacted_query = redact.redact_text(f"?{parsed.query}", limit=512) if parsed.query else ""
+        sample_path = f"{raw_path}{redacted_query}" if redacted_query else raw_path
         status = int(resp.get("status") or 0)
         req_headers = _headers_list_to_dict(req.get("headers"))
 
@@ -114,12 +123,29 @@ def build_contracts_from_har(
         query_keys = sorted(parse_qs(parsed.query).keys())
 
         req_json: Any = None
-        post_text = str((req.get("postData") or {}).get("text") or "").strip()
+        form_keys: list[str] = []
+        form_ids: list[str] = []
+        post_data = req.get("postData") or {}
+        post_text = str(post_data.get("text") or "").strip()
+        mime_type = str(post_data.get("mimeType") or req_headers.get("Content-Type") or req_headers.get("content-type") or "").lower()
         if post_text:
             try:
                 req_json = json.loads(post_text)
             except json.JSONDecodeError:
                 req_json = None
+                if "application/x-www-form-urlencoded" in mime_type or ("=" in post_text and "&" in post_text and not post_text.startswith("<")):
+                    parsed_form = parse_qs(post_text, keep_blank_values=True)
+                    form_keys = sorted(parsed_form.keys())
+                    form_ids = sorted(k for k in form_keys if ID_KEY_RE.search(k))
+        if not form_keys and isinstance(post_data.get("params"), list):
+            for pitem in post_data["params"]:
+                pname = str((pitem or {}).get("name") or "").strip()
+                if pname:
+                    form_keys.append(pname)
+                    if ID_KEY_RE.search(pname):
+                        form_ids.append(pname)
+            form_keys = sorted(set(form_keys))
+            form_ids = sorted(set(form_ids))
 
         resp_json: Any = None
         resp_text = str((resp.get("content") or {}).get("text") or "").strip()
@@ -130,6 +156,10 @@ def build_contracts_from_har(
                 resp_json = None
 
         req_schema, req_ids = _extract_schema_keys(req_json) if req_json is not None else ([], [])
+        if form_keys:
+            req_schema = sorted(set(req_schema) | {f"/form/{k}" for k in form_keys})
+        if form_ids:
+            req_ids = sorted(set(req_ids) | {f"/form/{k}" for k in form_ids})
         resp_schema, resp_ids = _extract_schema_keys(resp_json) if resp_json is not None else ([], [])
 
         key = (method, origin, tpl_path)
@@ -139,10 +169,13 @@ def build_contracts_from_har(
                 "method": method,
                 "origin": origin,
                 "path_template": tpl_path,
+                "sample_path": sample_path,
+                "content_type": mime_type.split(";", 1)[0].strip() if mime_type else "",
                 "observed_statuses": sorted({status}),
                 "auth_headers": auth_headers,
                 "non_sensitive_headers": custom_headers,
                 "query_params": query_keys,
+                "request_form_keys": form_keys,
                 "request_json_pointers": req_schema,
                 "response_json_pointers": resp_schema,
                 "request_id_pointers": req_ids,
@@ -154,10 +187,13 @@ def build_contracts_from_har(
             existing["observed_statuses"] = sorted(set(existing["observed_statuses"]) | {status})
             existing["auth_headers"] = sorted(set(existing["auth_headers"]) | set(auth_headers))
             existing["query_params"] = sorted(set(existing["query_params"]) | set(query_keys))
+            existing["request_form_keys"] = sorted(set(existing.get("request_form_keys") or []) | set(form_keys))
             existing["request_json_pointers"] = sorted(set(existing["request_json_pointers"]) | set(req_schema))
             existing["response_json_pointers"] = sorted(set(existing["response_json_pointers"]) | set(resp_schema))
             existing["request_id_pointers"] = sorted(set(existing["request_id_pointers"]) | set(req_ids))
             existing["response_id_pointers"] = sorted(set(existing["response_id_pointers"]) | set(resp_ids))
+            if not existing.get("content_type") and mime_type:
+                existing["content_type"] = mime_type.split(";", 1)[0].strip()
 
         chronological_flow.append({
             "seq": len(chronological_flow) + 1,
@@ -175,7 +211,7 @@ def build_contracts_from_har(
         "in_scope_contracts": len(contracts_map),
         "skipped_out_of_scope": skipped_out_of_scope,
         "contracts": sorted(contracts_map.values(), key=lambda c: (c["origin"], c["path_template"], c["method"])),
-        "chronological_flow": chronological_flow[:250],
+        "chronological_flow": chronological_flow[:1000],
     }
     atomic_write_json(out_file, result)
     return result

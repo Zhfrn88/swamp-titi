@@ -93,7 +93,9 @@ class ScopePolicy:
     third_party_observed: list[str] = field(default_factory=list)
     denied_origins: list[str] = field(default_factory=list)
     allow_private_lab: bool = False
+    allow_in_scope_redirects: bool = False
     max_requests_per_hypothesis: int = 24
+    max_race_concurrency: int = 3
     min_interval_ms: int = 20
     accounts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -191,7 +193,9 @@ class ScopePolicy:
             "third_party_observed": list(self.third_party_observed),
             "denied_origins": list(self.denied_origins),
             "allow_private_lab": self.allow_private_lab,
+            "allow_in_scope_redirects": self.allow_in_scope_redirects,
             "max_requests_per_hypothesis": self.max_requests_per_hypothesis,
+            "max_race_concurrency": self.max_race_concurrency,
             "min_interval_ms": self.min_interval_ms,
             "accounts": dict(self.accounts),
         }
@@ -205,7 +209,9 @@ class ScopePolicy:
             third_party_observed=list(data.get("third_party_observed") or []),
             denied_origins=list(data.get("denied_origins") or []),
             allow_private_lab=bool(data.get("allow_private_lab", False)),
+            allow_in_scope_redirects=bool(data.get("allow_in_scope_redirects", False)),
             max_requests_per_hypothesis=max(1, int(data.get("max_requests_per_hypothesis") or 24)),
+            max_race_concurrency=max(2, min(int(data.get("max_race_concurrency") or 3), 24)),
             min_interval_ms=max(0, int(data.get("min_interval_ms", 20))),
             accounts=dict(data.get("accounts") or {}),
         )
@@ -227,7 +233,7 @@ def save_scope(policy: ScopePolicy, path: Path) -> Path:
 
 
 def write_accounts_env_template(policy: ScopePolicy, template_path: Path) -> Path:
-    """Write a safe ENV-var template (never raw secrets) for authorized test accounts."""
+    """Write an optional ENV-var template (never raw secrets) for single-session testing."""
     template_path.parent.mkdir(parents=True, exist_ok=True)
     env_vars: list[str] = []
     for acct_cfg in policy.accounts.values():
@@ -235,15 +241,16 @@ def write_accounts_env_template(policy: ScopePolicy, template_path: Path) -> Pat
             if env_name not in env_vars:
                 env_vars.append(str(env_name))
     if not env_vars:
-        env_vars = ["BB_AUTH_A", "BB_AUTH_B"]
+        env_vars = ["BB_AUTH_A"]
     lines = [
-        f"# BB V13 Android — Authorized Test Account ENV Template ({policy.project})",
-        "# Isi variabel di shell / .env lokal (JANGAN pernah commit nilai asli ke repo).",
+        f"# BB V13 Android — Optional Session ENV Template ({policy.project})",
+        "# Auth A/B TIDAK wajib: Android Multi-Chain, DeepLink/WebView, & Unauth/Single-Session Explore tetap berjalan tanpa ENV ini.",
+        "# Opsional: isi 1 sesi aktif di shell lokal jika ingin menguji endpoint terautentikasi (JANGAN commit token asli).",
         "",
     ]
     for var in env_vars:
-        lines.append(f'# PowerShell: $env:{var} = "Bearer <token-akun-uji>"')
-        lines.append(f'# Bash/Zsh  : export {var}="Bearer <token-akun-uji>"')
+        lines.append(f'# PowerShell: $env:{var} = "Bearer <token-sesi-opsional>"')
+        lines.append(f'# Bash/Zsh  : export {var}="Bearer <token-sesi-opsional>"')
         lines.append(f"{var}=")
         lines.append("")
     template_path.write_text("\n".join(lines), encoding="utf-8")

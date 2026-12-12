@@ -30,6 +30,8 @@ TEXT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
      r"\1[REDACTED]\2"),
     (re.compile(r"(?i)(\b(?:password|passwd|client_secret|refresh_token|access_token|id_token|api[_-]?key|secret)\s*[:=]\s*[\"']?)[^\s\"',;}]+"),
      r"\1[REDACTED]"),
+    (re.compile(r"(?i)([?&](?:token|auth|session|session_id|sig|signature|api_key|apikey|access_token|refresh_token|id_token|client_secret)=)[^&#\s\"']+"),
+     r"\1[REDACTED]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{5,}\b"),
      "[JWT-REDACTED]"),
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"), "[GH-TOKEN-REDACTED]"),

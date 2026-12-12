@@ -191,3 +191,141 @@ def estimate_duplicate_risk(
         "factors": factors or ["tidak ada overlap known_issues; risiko struktural standar"],
         "disclaimer": "Estimasi risiko duplikat struktural berdasarkan fitur teknis & known_issues lokal — bukan jaminan temuan unik di platform bounty.",
     }
+
+
+LOW_VALUE_IMPACT_PATTERNS = (
+    "missing security header",
+    "x-frame-options",
+    "content-security-policy",
+    "strict-transport-security",
+    "ssl pinning",
+    "root detection",
+    "cleartext",
+    "clickjacking",
+    "autocomplete",
+    "self-xss",
+    "version disclosure",
+    "banner disclosure",
+)
+
+
+def assess_impact_and_cvss(
+    hypothesis: dict[str, Any],
+    *,
+    oracle_result: dict[str, Any] | None = None,
+    min_cvss_for_ready: float = 4.0,
+) -> dict[str, Any]:
+    """Assess real security impact primitives and CVSS-like severity to filter out low-CVSS noise.
+
+    Ensures critical auth/logic/injection flaws on common endpoints (e.g. /login) are NOT
+    misclassified as low-value, while info-level/header/generic-noise findings are suppressed.
+    """
+    track = str(hypothesis.get("track") or "").lower()
+    title = str(hypothesis.get("title") or "").lower()
+    rationale = str(hypothesis.get("rationale") or "").lower()
+    spec = hypothesis.get("verification_spec") or {}
+    ores = oracle_result or hypothesis.get("oracle_result") or {}
+    oracle_kind = str(ores.get("oracle_kind") or spec.get("kind") or "differential").lower()
+
+    haystack = " ".join([title, rationale, track])
+    primitives: list[str] = []
+    cvss = 3.0
+
+    # Low-value / noise tracks or pure checklist findings
+    if track in COMMON_HIGH_DUP_TRACKS or any(pat in haystack for pat in LOW_VALUE_IMPACT_PATTERNS):
+        if not any(k in haystack for k in ("bypass", "account takeover", "ato", "cross-tenant", "rce", "sqli", "ssrf", "leak token", "credential")):
+            return {
+                "cvss_score": 2.3,
+                "severity": "LOW",
+                "impact_primitives": ["low_value_surface_noise"],
+                "suppress_low_value": True,
+                "reason": "Temuan bersifat checklist/informasional tanpa bukti dampak eksploitasi backend atau akun.",
+            }
+
+    # High-impact primitives
+    if oracle_kind == "tenant_write_readback" or any(k in haystack for k in ("mutation", "write", "tamper", "overwrite", "delete", "cross-tenant order")):
+        primitives.append("cross_tenant_state_mutation")
+        cvss = max(cvss, 8.1)
+
+    if oracle_kind == "tenant_read" or track == "cross_tenant_api" or any(k in haystack for k in ("cross-tenant", "idor", "bola", "invoice", "pii")):
+        primitives.append("cross_tenant_data_exposure")
+        cvss = max(cvss, 7.5)
+
+    if oracle_kind in ("token_trust_diff", "role_escalation") or track == "backend_auth_trust" or any(
+        k in haystack for k in (
+            "auth bypass", "privilege", "admin", "trust claim", "account takeover",
+            "token exchange", "jwt", "role escalation", "mass assignment", "webview",
+            "jsbridge", "intent redirection", "deeplink",
+        )
+    ):
+        primitives.append("auth_bypass_or_privilege_escalation")
+        cvss = max(cvss, 8.6)
+
+    if int((spec.get("probe") or {}).get("concurrency") or 1) > 1 or any(
+        k in haystack for k in (
+            "race", "idempotency", "double", "burnpoints", "payment", "amount",
+            "discount", "balance", "negative", "voucher", "checkout", "step-skip",
+            "type confusion", "method override", "contentprovider",
+        )
+    ):
+        primitives.append("business_or_financial_invariant_violation")
+        cvss = max(cvss, 7.8)
+
+    if any(k in haystack for k in (
+        "sqli", "sql injection", "ssrf", "rce", "command injection", "ssti",
+        "path traversal", "xxe", "deserialization", "stack trace", "sql error",
+    )):
+        primitives.append("server_side_injection_or_ssrf")
+        cvss = max(cvss, 8.8)
+
+    if any(k in haystack for k in ("unauthenticated", "without token", "no auth")):
+        primitives.append("unauthenticated_privileged_access")
+        cvss = max(cvss, 7.5)
+
+    if any(k in haystack for k in ("secret leak", "credential leak", "api key leak", "private key", "token leak")):
+        primitives.append("sensitive_credential_exposure")
+        cvss = max(cvss, 7.2)
+
+    if track == "workflow_state_integrity" and not primitives:
+        primitives.append("workflow_state_integrity_bypass")
+        cvss = max(cvss, 7.4)
+
+    if track == "third_party_binding" and not primitives:
+        primitives.append("third_party_trust_boundary_defect")
+        cvss = max(cvss, 6.8)
+
+    if spec.get("setup") and len(spec.get("setup") or []) >= 1:
+        cvss = min(10.0, cvss + 0.3)
+
+    if not primitives:
+        # Generic differential without recognized high-impact primitive
+        if ores.get("verdict") == "VERIFIED_FINDING" and ores.get("readback_confirmed"):
+            primitives.append("verified_state_differential")
+            cvss = max(cvss, 5.5)
+        else:
+            primitives.append("unclassified_low_signal")
+            cvss = min(cvss, 3.5)
+
+    if cvss >= 9.0:
+        sev = "CRITICAL"
+    elif cvss >= 7.0:
+        sev = "HIGH"
+    elif cvss >= 4.0:
+        sev = "MEDIUM"
+    elif cvss > 0.0:
+        sev = "LOW"
+    else:
+        sev = "INFO"
+
+    suppress = cvss < min_cvss_for_ready
+    return {
+        "cvss_score": round(cvss, 1),
+        "severity": sev,
+        "impact_primitives": primitives,
+        "suppress_low_value": suppress,
+        "reason": (
+            f"Memenuhi impact primitive ({', '.join(primitives)}) dengan estimasi CVSS {cvss:.1f} ({sev})."
+            if not suppress
+            else f"Skor dampak terlalu rendah ({cvss:.1f} < {min_cvss_for_ready:.1f}); ditahan agar tidak menjadi spam duplikat CVSS rendah."
+        ),
+    }
