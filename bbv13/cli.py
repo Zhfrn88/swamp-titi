@@ -64,9 +64,9 @@ def _cmd_android(argv: list[str]) -> int:
     ap.add_argument("--max-steps", type=int, default=20, help="Batas langkah pada mode --headless")
     ap.add_argument("--explore", action="store_true", help="Jalankan Fase-1 Reactive Explore sebelum Prove pada mode --headless")
     ap.add_argument("--live", action="store_true", help="Gunakan model LLM OMP untuk Explore/Skeptic pada mode --headless")
-    ap.add_argument("--max-surfaces", type=int, default=15, help="Maksimum endpoint permukaan yang dieksplorasi")
-    ap.add_argument("--max-turns", type=int, default=5, help="Maksimum giliran reaktif per permukaan saat Explore")
-    ap.add_argument("--min-cvss", type=float, default=4.0, help="Ambang minimum CVSS untuk promosi PoC (anti-low-CVSS)")
+    ap.add_argument("--max-surfaces", type=int, default=20, help="Maksimum endpoint permukaan yang dieksplorasi")
+    ap.add_argument("--max-turns", type=int, default=8, help="Maksimum giliran reaktif per permukaan saat Explore")
+    ap.add_argument("--min-cvss", type=float, default=0.0, help="Filter opsional CVSS minimum (default: 0.0 = bebaskan semua temuan in-scope)")
     ap.add_argument("--max-llm-calls", type=int, default=None, help="Batas opsional total panggilan LLM (default: tanpa batas)")
     ap.add_argument("--pick-models", action="store_true", help="Tampilkan pemilih model interaktif saat start")
     ap.add_argument("--no-pick", action="store_true", help="Lewati prompt pilih model saat start")
@@ -319,8 +319,10 @@ def _internal_scope(argv: list[str]) -> int:
     ap.add_argument("--origin", action="append", default=[])
     ap.add_argument("--package", action="append", default=[])
     ap.add_argument("--allow-private-lab", action="store_true")
+    ap.add_argument("--no-redirects", action="store_true")
     ap.add_argument("--allow-in-scope-redirects", action="store_true")
-    ap.add_argument("--max-race-concurrency", type=int, default=3)
+    ap.add_argument("--max-race-concurrency", type=int, default=8)
+    ap.add_argument("--max-requests", type=int, default=120)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
@@ -338,8 +340,9 @@ def _internal_scope(argv: list[str]) -> int:
             in_scope_origins=origins,
             in_scope_packages=list(args.package),
             allow_private_lab=bool(args.allow_private_lab),
-            allow_in_scope_redirects=bool(args.allow_in_scope_redirects),
-            max_race_concurrency=max(2, min(int(args.max_race_concurrency or 3), 24)),
+            allow_in_scope_redirects=(False if args.no_redirects else True),
+            max_requests_per_hypothesis=max(10, int(args.max_requests or 120)),
+            max_race_concurrency=max(2, min(int(args.max_race_concurrency or 8), 24)),
             accounts={
                 "account_a": {"headers_env": {"Authorization": "BB_AUTH_A"}},
             },
@@ -725,9 +728,9 @@ def _internal_explore(argv: list[str]) -> int:
 
     ap = argparse.ArgumentParser(prog="bb internal explore")
     ap.add_argument("--project", default="")
-    ap.add_argument("--max-surfaces", type=int, default=15)
-    ap.add_argument("--max-turns", type=int, default=5)
-    ap.add_argument("--min-cvss", type=float, default=4.0)
+    ap.add_argument("--max-surfaces", type=int, default=20)
+    ap.add_argument("--max-turns", type=int, default=8)
+    ap.add_argument("--min-cvss", type=float, default=0.0)
     ap.add_argument("--max-llm-calls", type=int, default=None)
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--json", action="store_true")

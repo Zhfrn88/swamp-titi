@@ -574,7 +574,7 @@ class TestExploreAndBugFixes(unittest.TestCase):
                 self.assertEqual(res.items[0]["action"], "stop")
                 self.assertFalse(res.fatal_gateway_error)
 
-            # 3) run_explore_loop skips dead 404 endpoints (with auth active so server returns 404) & calls LLM on live endpoints
+            # 3) run_explore_loop lets AI explore ALL in-scope surfaces (even 404s that might accept POST/PATCH), while strictly blocking out-of-scope
             ep = paths.EngagementPaths(root / "ws", "dyn-lab")
             st = store.EngagementStore(ep)
             os.environ["BB_AUTH_A"] = "Bearer lab-token-account-a"
@@ -586,8 +586,8 @@ class TestExploreAndBugFixes(unittest.TestCase):
                     min_interval_ms=0,
                     accounts={"account_a": {"headers_env": {"Authorization": "BB_AUTH_A"}}},
                 )
-                st.add_hypothesis({"title": "Dead 404", "endpoint": f"{srv.origin}/api/v2/does-not-exist", "method": "GET", "priority": 90})
-                st.add_hypothesis({"title": "Live catalog", "endpoint": f"{srv.origin}/api/v2/public/catalog", "method": "GET", "priority": 80})
+                st.add_hypothesis({"title": "In-scope 404 on GET", "endpoint": f"{srv.origin}/api/v2/does-not-exist", "method": "GET", "priority": 90})
+                st.add_hypothesis({"title": "Out-of-scope 3P", "endpoint": "https://evil.thirdparty.example/api", "method": "GET", "priority": 95})
 
                 cfg = cfg_mod.V13Config(roles={r: "jono-gateway/deepseek-n" for r in cfg_mod.ROLES})
                 with patch.dict(os.environ, {"OMP_BIN": str(fake_omp)}):
@@ -597,6 +597,7 @@ class TestExploreAndBugFixes(unittest.TestCase):
                         return_value=('{"action": "stop", "reason": "clean"}', {}, 0.1, 0, ""),
                     ) as m_live:
                         exp_res = explorer.run_explore_loop(st, pol, cfg, use_llm=True)
+                # Out-of-scope skipped, in-scope 404 allowed for autonomous AI exploration
                 self.assertEqual(m_live.call_count, 1)
                 self.assertEqual(exp_res["llm_calls_made"], 1)
             finally:

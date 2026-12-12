@@ -401,7 +401,8 @@ def verify_hypothesis(
         known_issues_path=st.ep.known_issues_file,
         delta=delta_data,
     )
-    hyp["impact_assessment"] = dedup.assess_impact_and_cvss(hyp, oracle_result=eval_result)
+    min_cvss = float((active_spec.get("rules") or {}).get("min_cvss", 0.0))
+    hyp["impact_assessment"] = dedup.assess_impact_and_cvss(hyp, oracle_result=eval_result, min_cvss_for_ready=min_cvss)
     if hyp["impact_assessment"].get("suppress_low_value") and hyp["status"] == store_mod.STATUS_VERIFIED:
         hyp["status"] = store_mod.STATUS_SUPPRESSED_LOW
     hyp["blockers"] = oracle.blockers(hyp)

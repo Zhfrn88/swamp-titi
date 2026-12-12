@@ -238,7 +238,7 @@ def assess_impact_and_cvss(
                 "cvss_score": 2.3,
                 "severity": "LOW",
                 "impact_primitives": ["low_value_surface_noise"],
-                "suppress_low_value": True,
+                "suppress_low_value": 2.3 < min_cvss_for_ready,
                 "reason": "Temuan bersifat checklist/informasional tanpa bukti dampak eksploitasi backend atau akun.",
             }
 

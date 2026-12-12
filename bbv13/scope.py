@@ -94,7 +94,7 @@ class ScopePolicy:
     denied_origins: list[str] = field(default_factory=list)
     allow_private_lab: bool = False
     allow_in_scope_redirects: bool = False
-    max_requests_per_hypothesis: int = 24
+    max_requests_per_hypothesis: int = 120
     max_race_concurrency: int = 3
     min_interval_ms: int = 20
     accounts: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -210,7 +210,7 @@ class ScopePolicy:
             denied_origins=list(data.get("denied_origins") or []),
             allow_private_lab=bool(data.get("allow_private_lab", False)),
             allow_in_scope_redirects=bool(data.get("allow_in_scope_redirects", False)),
-            max_requests_per_hypothesis=max(1, int(data.get("max_requests_per_hypothesis") or 24)),
+            max_requests_per_hypothesis=max(1, int(data.get("max_requests_per_hypothesis") or 120)),
             max_race_concurrency=max(2, min(int(data.get("max_race_concurrency") or 3), 24)),
             min_interval_ms=max(0, int(data.get("min_interval_ms", 20))),
             accounts=dict(data.get("accounts") or {}),

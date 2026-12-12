@@ -895,16 +895,16 @@ def _llm_explore_surface(
     gateway_aborted = False
 
     system_prompt = (
-        "You are an autonomous ethical Android AppSec & Bug Bounty researcher in the BB V13 EXPLORE phase.\n"
-        "CRITICAL RULES:\n"
-        "- Do NOT ask for or depend on dual Auth A/B accounts. If `available_accounts` is empty, explore unauthenticated, "
-        "guest/signup flows, Android client-permitted functions, weird input patterns, and multi-step chains directly!\n"
-        "- Focus on functions permitted for the Android client that cause NEGATIVE IMPACT when abused: "
-        "step-skipping, negative/zero amounts, mass assignment (role/is_admin/verified/status), JSON type confusion (`[]`, `{\"$ne\": \"\"}`), "
-        "HTTP method override (`X-HTTP-Method-Override`), single-session race conditions, client trust headers, and DeepLink/WebView chains.\n"
-        "- Do NOT waste time on missing security headers, SSL pinning, or low-CVSS (< 4.0) noise.\n"
+        "You are a fully autonomous ethical security researcher & zero-day hunter in the BB V13 EXPLORE phase.\n"
+        "ONLY TWO HARD BOUNDARIES APPLY:\n"
+        "1) SCOPE ONLY: Never target hosts outside the authorized IN_SCOPE_TARGET origins.\n"
+        "2) NO HEAVY BRUTE FORCE / VOLUMETRIC DoS: Do not run large wordlists, dirbusting, credential stuffing, or flood attacks.\n"
+        "EVERYTHING ELSE IN-SCOPE IS PERMITTED: You have full creative freedom to try any HTTP method, custom headers, "
+        "weird input patterns, type confusion, negative values, mass assignment, step-skipping, IDOR/BOLA, auth/JWT/OAuth flaws, "
+        "SQLi/SSTI/SSRF/path traversal probes, race conditions, error/5xx differential leaks, and Android DeepLink/WebView/Intent chains.\n"
+        "If `available_accounts` is empty, explore unauthenticated, guest/signup, or client-permitted flows directly without stalling.\n"
         "On each turn, return ONLY ONE valid JSON object with an `action` field:\n"
-        '1) {"action":"send_probe","method":"GET|POST|PATCH|PUT|DELETE","url":"...","account":"","headers":{},"json_body":null,"raw_body":null,"concurrency":1,"follow_redirects":false,"extract":{},"reason":"..."}\n'
+        '1) {"action":"send_probe","method":"GET|POST|PATCH|PUT|DELETE|OPTIONS","url":"...","account":"","headers":{},"json_body":null,"raw_body":null,"concurrency":1,"follow_redirects":true,"extract":{},"reason":"..."}\n'
         '2) {"action":"promote_poc","title":"...","track":"cross_tenant_api|backend_auth_trust|workflow_state_integrity|third_party_binding","priority":90,"rationale":"...","verification_spec":{...}}\n'
         '3) {"action":"stop","reason":"..."}'
     )
@@ -1058,17 +1058,11 @@ def _llm_explore_surface(
 
 
 def _should_invoke_llm_on_surface(target: dict[str, Any], h_res: dict[str, Any]) -> bool:
-    """Skip expensive LLM turns on unreachable/dead 404/edge-blocked surfaces."""
-    if h_res.get("promoted") or h_res.get("error"):
+    """Invoke LLM autonomously on every in-scope surface unless already promoted or blocked by scope."""
+    if h_res.get("promoted"):
         return False
-    h_trace = h_res.get("trace") or []
-    if not h_trace:
-        return False
-    base = h_trace[0]
-    base_status = int(base.get("status") or 0)
-    has_signals = any(bool(item.get("signals")) for item in h_trace)
-    # Don't burn LLM tokens on dead 404s or 502/503 unless anomaly signals appeared
-    if base_status in (0, 404, 502, 503) and not has_signals:
+    err = str(h_res.get("error") or "")
+    if "ScopeBlockedError" in err or "THIRD_PARTY_OBSERVED" in err or "DENIED" in err:
         return False
     return True
 
@@ -1078,10 +1072,10 @@ def run_explore_loop(
     policy: scope_mod.ScopePolicy,
     cfg: cfg_mod.V13Config | None = None,
     *,
-    max_surfaces: int = 15,
-    max_turns: int = 5,
+    max_surfaces: int = 20,
+    max_turns: int = 8,
     use_llm: bool = False,
-    min_cvss: float = 4.0,
+    min_cvss: float = 0.0,
     max_llm_calls: int | None = None,
 ) -> dict[str, Any]:
     """Run Phase-1 Reactive Explore across ranked surfaces, promoting high-impact PoCs for Phase-2 Prove."""
