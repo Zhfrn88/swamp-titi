@@ -11,7 +11,7 @@ Built with **zero external Python runtime dependencies** (Python 3.11+ standard 
 
 > **Authorized Use Only:** Swamp Titi is designed for pre-release developer QA, internal AppSec verification, academic security research, and explicitly authorized security assessments. It enforces a default-deny Third-Party Scope Firewall, never writes raw credentials to disk, caps opt-in idempotency checks at `concurrency <= 3`, and never auto-submits findings. See [SECURITY.md](SECURITY.md).
 
-[Architecture](#architecture) · [5-Role Multi-Agent Workflow](#5-role-multi-agent-workflow) · [Hard Safety Invariants](#hard-safety-invariants) · [Quick Start](#quick-start) · [Interactive OMP Cockpit](#interactive-omp-cockpit) · [Offline CLI Utilities](#offline-cli-utilities) · [Verification Lab & Tests](#verification-lab--tests) · [Roadmap](#roadmap)
+[Architecture](#architecture) · [5-Role Multi-Agent Workflow](#5-role-multi-agent-workflow) · [Hard Safety Invariants](#hard-safety-invariants) · [Quick Start](#quick-start) · [Full Requirements](REQUIREMENTS.md) · [Interactive OMP Cockpit](#interactive-omp-cockpit) · [Offline CLI Utilities](#offline-cli-utilities) · [Verification Lab & Tests](#verification-lab--tests) · [Roadmap](#roadmap)
 
 ---
 
@@ -116,20 +116,24 @@ These invariants are enforced in code and covered by automated unit and E2E test
 
 ## Quick Start
 
-Requires **Python 3.11+** (no `pip` runtime dependencies required).
+Requires **Python 3.11+** (no `pip` runtime dependencies required for core). See **[REQUIREMENTS.md](REQUIREMENTS.md)** and **[requirements.txt](requirements.txt)** for full Android tooling setup (`jadx`, `apktool`, `aapt2`, `adb`, `mitmdump`, `frida`, `omp`).
 
 ```bash
 git clone https://github.com/Zhfrn88/swamp-titi.git
 cd swamp-titi
 
-# Optional: install editable console scripts (`bb` and `swamp-titi`)
-pip install -e .
+# Install full optional Python dynamic tools + register global `bb` & `swamp-titi` CLI
+pip install -r requirements.txt
+pip install --no-build-isolation -e .
 
-# 1. Run the full 19-test verification suite against the local calibrated 127.0.0.1 lab
+# Windows full external Android tools (Java, JADX, Apktool, ADB, mitmproxy, Frida)
+powershell -ExecutionPolicy Bypass -File .\scripts\install-windows-tools.ps1 -All
+
+# 1. Run the verification suite against the local calibrated 127.0.0.1 lab
 python -W error::ResourceWarning -m unittest discover -s tests -v
 
 # 2. Check local Android/OMP toolchain readiness
-python bb doctor --no-catalog
+python bb doctor
 ```
 
 ### Standard Authorized Engagement Flow

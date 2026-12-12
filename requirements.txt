@@ -1,0 +1,12 @@
+# Swamp Titi (BB V13 Android) — Python Requirements
+#
+# Core engine (`bbv13` + `swamp_titi`) uses ZERO external Python runtime dependencies
+# (Python 3.11+ standard library only).
+#
+# Install this file for full dynamic Android instrumentation & editable CLI installation:
+#   pip install -r requirements.txt
+#   pip install --no-build-isolation -e .
+
+setuptools>=68.0
+mitmproxy>=10.0
+frida-tools>=12.0
